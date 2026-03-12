@@ -1,0 +1,81 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  LINE Pair Communication Bot (Serverless)
+
+Globals:
+  Function:
+    Timeout: 15
+    MemorySize: 128
+    Runtime: python3.9
+    Architectures:
+      - x86_64
+    Environment:
+      Variables:
+        LINE_CHANNEL_ACCESS_TOKEN: '{{resolve:ssm:LINE_CHANNEL_ACCESS_TOKEN}}' # Please set in Systems Manager
+        LINE_CHANNEL_SECRET: '{{resolve:ssm:LINE_CHANNEL_SECRET}}'         # Please set in Systems Manager
+        USERS_TABLE: !Ref UsersTable
+        PAIRS_TABLE: !Ref PairsTable
+        TZ: Asia/Tokyo
+
+Resources:
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${AWS::StackName}-Users
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+
+  PairsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${AWS::StackName}-Pairs
+      AttributeDefinitions:
+        - AttributeName: pair_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pair_id
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+
+  WebhookFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: lambda_function.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref PairsTable
+      Events:
+        ApiEvent:
+          Type: HttpApi
+          Properties:
+            Path: /webhook
+            Method: post
+
+  BatchPushFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: batch_push.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref PairsTable
+      Events:
+        ScheduleEvent:
+          Type: ScheduleV2 
+          Properties:
+            ScheduleExpression: cron(0 12 * * ? *) # 12:00 JST is 03:00 UTC
+            ScheduleExpressionTimezone: Asia/Tokyo
+
+Outputs:
+  WebhookApiUrl:
+    Description: "API Gateway endpoint URL for LINE Webhook"
+    Value: !Sub "https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com/webhook"
